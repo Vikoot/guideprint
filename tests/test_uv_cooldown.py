@@ -82,9 +82,46 @@ def test_cooldown_formats() -> None:
         uc.cooldown({"tool": {"uv": {"exclude-newer": "2026-10-01T00:00:00Z"}}})
 
 
+def test_changed_pins_includes_build_system_requires() -> None:
+    base = tomllib.loads(BASE)
+    head = tomllib.loads(BASE)
+
+    base["build-system"] = {"requires": ["hatchling==1.32.0"]}
+    head["build-system"] = {"requires": ["hatchling==1.33.0"]}
+
+    assert uc.changed_pins(base, head) == {"hatchling": "1.33.0"}
+
+
 def test_changed_pins_reports_only_moved_pins() -> None:
     head = BASE.replace("ruff==0.16.10", "ruff==0.17.0")
     assert uc.changed_pins(tomllib.loads(BASE), tomllib.loads(head)) == {"ruff": "0.17.0"}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "ruff = '2026-10-09T19:47:30Z'\n",
+        'ruff = "2026-10-09T19:47:30Z" # temp\n',
+    ],
+)
+def test_prune_handles_single_quotes_and_inline_comments(tmp_path: Path, entry: str) -> None:
+    path = tmp_path / "pyproject.toml"
+
+    original = BASE.replace(
+        "# Header comment that must survive every edit.\n",
+        "# Header comment that must survive every edit.\n\n# temporary entry\n" + entry,
+    )
+
+    path.write_text(original, encoding="utf-8")
+
+    assert uc.prune(path, NOW + timedelta(days=5)) == ["ruff"]
+    assert path.read_text(encoding="utf-8") == BASE
+
+
+def test_cutoff_normalizes_upload_time_to_utc() -> None:
+    last = datetime.fromisoformat("2026-10-09T21:47:29.248971+02:00")
+
+    assert uc.cutoff_for([last]) == datetime(2026, 10, 9, 19, 47, 30, tzinfo=UTC)
 
 
 def test_exempt_and_prune_end_to_end(tmp_path: Path) -> None:

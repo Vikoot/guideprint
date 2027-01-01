@@ -65,7 +65,9 @@ PIN = re.compile(
 )
 
 TABLE = "[tool.uv.exclude-newer-package]"
-_ENTRY = re.compile(r'^\s*"?(?P<name>[A-Za-z0-9._-]+)"?\s*=\s*"(?P<cutoff>[^"]+)"\s*$')
+_ENTRY = re.compile(
+    r"""^\s*"?(?P<name>[A-Za-z0-9._-]+)"?\s*=\s*(?P<quote>["'])(?P<cutoff>.*?)(?P=quote)\s*(?:#.*)?$"""
+)
 _PIN = re.compile(r"^\s*(?P<name>[A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*==\s*(?P<version>[^\s;,]+)")
 _DURATION = re.compile(r"^\s*(?P<n>\d+)\s*(?P<unit>hours?|days?|weeks?)\s*$")
 _ISO_DURATION = re.compile(r"^P(?:(?P<d>\d+)D)?(?:T(?P<h>\d+)H)?$")
@@ -196,7 +198,7 @@ def cutoff_for(upload_times: list[datetime]) -> datetime:
     cutoff of exactly that time, or one microsecond later, still dropped that
     file from uv.lock (17 of 18 files); 19:47:30Z kept all 18.
     """
-    last = max(upload_times)
+    last = max(upload_times).astimezone(UTC)
     return last.replace(microsecond=0) + timedelta(seconds=1)
 
 
@@ -210,7 +212,7 @@ def pypi_upload_times(name: str, version: str) -> list[datetime]:
 
 
 def pins(pyproject: Mapping[str, object]) -> dict[str, str]:
-    """Every `name==version` requirement in dependencies, optional ones and dependency groups."""
+    """Every `name==version` among dependencies, optional ones, groups and build requirements."""
     project = pyproject.get("project")
     found: list[object] = []
     if isinstance(project, dict):
@@ -221,6 +223,10 @@ def pins(pyproject: Mapping[str, object]) -> dict[str, str]:
     if isinstance(groups, dict):
         for group in groups.values():
             found += group
+    build_system = pyproject.get("build-system")
+    if isinstance(build_system, dict):
+        found += build_system.get("requires", [])
+
     out = {}
     for requirement in found:
         match = _PIN.match(requirement) if isinstance(requirement, str) else None
